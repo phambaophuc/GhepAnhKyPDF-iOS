@@ -1,0 +1,19 @@
+name: GhepAnhKyPDF
+options:
+  bundleIdPrefix: com.personal
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  GhepAnhKyPDF:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Ký & Xuất PDF
+        NSPhotoLibraryUsageDescription: Ứng dụng cần quyền truy cập ảnh để chọn tài liệu gốc và ảnh chữ ký.
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
