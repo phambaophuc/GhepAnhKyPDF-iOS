@@ -134,7 +134,7 @@ struct ContentView: View {
                                 Image(systemName: "doc.viewfinder")
                                     .font(.system(size: 46))
                                     .foregroundColor(.secondary)
-                                Text("Chọn "1. Ảnh gốc" để bắt đầu")
+                                Text("Chọn '1. Ảnh gốc' để bắt đầu")
                                     .font(.headline)
                                     .foregroundColor(.secondary)
                                 Text("Sau đó chọn ảnh chữ ký hoặc ký tay trực tiếp để kéo thả vào vị trí mong muốn.")
