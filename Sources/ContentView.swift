@@ -1,38 +1,55 @@
 import SwiftUI
 import PhotosUI
 import PDFKit
+import UniformTypeIdentifiers
+
+struct OverlayPlacement {
+    var normX: CGFloat = 0.65
+    var normY: CGFloat = 0.78
+    var widthRatio: CGFloat = 0.35
+    var rotationDeg: Double = 0
+    var alpha: Double = 1.0
+}
 
 struct ContentView: View {
-    @State private var basePickerItem: PhotosPickerItem?
+    @State private var pageImages: [UIImage] = []
+    @State private var currentPageIndex: Int = 0
+
+    @State private var showDocumentImporter: Bool = false
     @State private var overlayPickerItem: PhotosPickerItem?
 
-    @State private var baseImage: UIImage?
     @State private var rawOverlayImage: UIImage?
     @State private var processedOverlayImage: UIImage?
-
-    // Trạng thái vị trí, tỷ lệ, góc xoay của ảnh chèn (tính theo tỷ lệ khung ảnh hiển thị)
-    @State private var normPosition: CGPoint = CGPoint(x: 0.65, y: 0.78)
-    @State private var dragOffset: CGSize = .zero
-
-    @State private var overlayWidthRatio: CGFloat = 0.35
-    @State private var pinchScale: CGFloat = 1.0
-
-    @State private var rotationDegrees: Double = 0
-    @State private var overlayOpacity: Double = 1.0
     @State private var removeWhiteBg: Bool = false
+
+    @State private var placementsByPage: [Int: OverlayPlacement] = [:]
+
+    @State private var dragOffset: CGSize = .zero
+    @State private var pinchScale: CGFloat = 1.0
 
     @State private var showSignatureSheet: Bool = false
     @State private var exportedPDFURL: URL?
     @State private var showShareSheet: Bool = false
     @State private var alertMessage: String?
 
+    private var currentPlacement: OverlayPlacement {
+        placementsByPage[currentPageIndex] ?? OverlayPlacement()
+    }
+
+    private func updateCurrentPlacement(_ transform: (inout OverlayPlacement) -> Void) {
+        var updated = placementsByPage[currentPageIndex] ?? OverlayPlacement()
+        transform(&updated)
+        placementsByPage[currentPageIndex] = updated
+    }
+
     var body: some View {
         NavigationStack {
-            VStack(spacing: 12) {
-                // Thanh công cụ chọn ảnh
-                HStack(spacing: 10) {
-                    PhotosPicker(selection: $basePickerItem, matching: .images) {
-                        Label("1. Ảnh gốc", systemImage: "doc.richtext")
+            VStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    Button {
+                        showDocumentImporter = true
+                    } label: {
+                        Label("Chọn tài liệu", systemImage: "doc.badge.plus")
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
@@ -42,10 +59,10 @@ struct ContentView: View {
                     }
 
                     PhotosPicker(selection: $overlayPickerItem, matching: .images) {
-                        Label("2. Chèn ảnh", systemImage: "photo.badge.plus")
+                        Label("Chèn ảnh", systemImage: "photo.badge.plus")
                             .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
+                            .padding(.horizontal, 10)
                             .background(Color(.secondarySystemBackground))
                             .foregroundColor(.primary)
                             .cornerRadius(10)
@@ -57,7 +74,7 @@ struct ContentView: View {
                         Label("Ký tay", systemImage: "signature")
                             .font(.subheadline.weight(.semibold))
                             .padding(.vertical, 10)
-                            .padding(.horizontal, 12)
+                            .padding(.horizontal, 10)
                             .background(Color(.secondarySystemBackground))
                             .foregroundColor(.primary)
                             .cornerRadius(10)
@@ -65,40 +82,79 @@ struct ContentView: View {
                 }
                 .padding(.horizontal)
 
-                // Vùng hiển thị và kéo thả chữ ký / ảnh chèn
+                if pageImages.count > 1 {
+                    HStack {
+                        Button {
+                            if currentPageIndex > 0 {
+                                currentPageIndex -= 1
+                                dragOffset = .zero
+                                pinchScale = 1.0
+                            }
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .padding(6)
+                        }
+                        .disabled(currentPageIndex <= 0)
+
+                        Spacer()
+                        Text("Trang \(currentPageIndex + 1) / \(pageImages.count)")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+
+                        Button {
+                            if currentPageIndex < pageImages.count - 1 {
+                                currentPageIndex += 1
+                                dragOffset = .zero
+                                pinchScale = 1.0
+                            }
+                        } label: {
+                            Image(systemName: "chevron.right")
+                                .padding(6)
+                        }
+                        .disabled(currentPageIndex >= pageImages.count - 1)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4)
+                    .background(Color(.secondarySystemBackground))
+                    .cornerRadius(10)
+                    .padding(.horizontal)
+                }
+
                 GeometryReader { geo in
                     ZStack {
                         RoundedRectangle(cornerRadius: 14)
                             .fill(Color(.systemGray5))
 
-                        if let base = baseImage {
-                            let fittedRect = aspectFitRect(imageSize: base.size, in: geo.size)
+                        if pageImages.indices.contains(currentPageIndex) {
+                            let activePage = pageImages[currentPageIndex]
+                            let fittedRect = aspectFitRect(imageSize: activePage.size, in: geo.size)
+                            let p = currentPlacement
 
                             ZStack {
-                                Image(uiImage: base)
+                                Image(uiImage: activePage)
                                     .resizable()
                                     .scaledToFit()
                                     .frame(width: fittedRect.width, height: fittedRect.height)
                                     .clipped()
 
                                 if let overlay = processedOverlayImage ?? rawOverlayImage {
-                                    let currentRatio = max(0.05, min(1.5, overlayWidthRatio * pinchScale))
+                                    let currentRatio = max(0.05, min(1.5, p.widthRatio * pinchScale))
                                     let w = fittedRect.width * currentRatio
                                     let h = w * (overlay.size.height / max(1, overlay.size.width))
 
-                                    let posX = normPosition.x * fittedRect.width + dragOffset.width
-                                    let posY = normPosition.y * fittedRect.height + dragOffset.height
+                                    let posX = p.normX * fittedRect.width + dragOffset.width
+                                    let posY = p.normY * fittedRect.height + dragOffset.height
 
                                     Image(uiImage: overlay)
                                         .resizable()
                                         .scaledToFit()
                                         .frame(width: w, height: h)
-                                        .opacity(overlayOpacity)
+                                        .opacity(p.alpha)
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 4)
                                                 .stroke(Color.blue, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
                                         )
-                                        .rotationEffect(.degrees(rotationDegrees))
+                                        .rotationEffect(.degrees(p.rotationDeg))
                                         .position(x: posX, y: posY)
                                         .gesture(
                                             DragGesture()
@@ -106,12 +162,12 @@ struct ContentView: View {
                                                     dragOffset = value.translation
                                                 }
                                                 .onEnded { value in
-                                                    let newX = (normPosition.x * fittedRect.width + value.translation.width) / max(1, fittedRect.width)
-                                                    let newY = (normPosition.y * fittedRect.height + value.translation.height) / max(1, fittedRect.height)
-                                                    normPosition = CGPoint(
-                                                        x: min(max(newX, 0.0), 1.0),
-                                                        y: min(max(newY, 0.0), 1.0)
-                                                    )
+                                                    let newX = (p.normX * fittedRect.width + value.translation.width) / max(1, fittedRect.width)
+                                                    let newY = (p.normY * fittedRect.height + value.translation.height) / max(1, fittedRect.height)
+                                                    updateCurrentPlacement { item in
+                                                        item.normX = min(max(newX, 0.0), 1.0)
+                                                        item.normY = min(max(newY, 0.0), 1.0)
+                                                    }
                                                     dragOffset = .zero
                                                 }
                                         )
@@ -121,7 +177,9 @@ struct ContentView: View {
                                                     pinchScale = scale
                                                 }
                                                 .onEnded { scale in
-                                                    overlayWidthRatio = max(0.05, min(1.5, overlayWidthRatio * scale))
+                                                    updateCurrentPlacement { item in
+                                                        item.widthRatio = max(0.05, min(1.5, item.widthRatio * scale))
+                                                    }
                                                     pinchScale = 1.0
                                                 }
                                         )
@@ -134,10 +192,11 @@ struct ContentView: View {
                                 Image(systemName: "doc.viewfinder")
                                     .font(.system(size: 46))
                                     .foregroundColor(.secondary)
-                                Text("Chọn '1. Ảnh gốc' để bắt đầu")
+                                Text("Chọn 'Chọn tài liệu' (ảnh hoặc PDF) để bắt đầu")
                                     .font(.headline)
                                     .foregroundColor(.secondary)
-                                Text("Sau đó chọn ảnh chữ ký hoặc ký tay trực tiếp để kéo thả vào vị trí mong muốn.")
+                                    .multilineTextAlignment(.center)
+                                Text("Sau đó chèn ảnh chữ ký hoặc ký tay trực tiếp, dùng 1 ngón kéo di chuyển và 2 ngón phóng to/thu nhỏ.")
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                                     .multilineTextAlignment(.center)
@@ -148,8 +207,8 @@ struct ContentView: View {
                 }
                 .padding(.horizontal)
 
-                // Bảng điều khiển tinh chỉnh ảnh chèn
-                if rawOverlayImage != nil {
+                if rawOverlayImage != nil && !pageImages.isEmpty {
+                    let p = currentPlacement
                     VStack(spacing: 8) {
                         HStack {
                             Toggle("Tách nền giấy trắng", isOn: $removeWhiteBg)
@@ -159,8 +218,11 @@ struct ContentView: View {
                                 }
 
                             Button(role: .destructive) {
-                                rawOverlayImage = nil
-                                processedOverlayImage = nil
+                                placementsByPage.removeValue(forKey: currentPageIndex)
+                                if placementsByPage.isEmpty {
+                                    rawOverlayImage = nil
+                                    processedOverlayImage = nil
+                                }
                             } label: {
                                 Image(systemName: "trash")
                             }
@@ -172,7 +234,15 @@ struct ContentView: View {
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                                 .frame(width: 55, alignment: .leading)
-                            Slider(value: $overlayWidthRatio, in: 0.05...1.2)
+                            Slider(
+                                value: Binding(
+                                    get: { Double(p.widthRatio) },
+                                    set: { val in
+                                        updateCurrentPlacement { $0.widthRatio = CGFloat(val) }
+                                    }
+                                ),
+                                in: 0.05...1.2
+                            )
                         }
 
                         HStack {
@@ -180,9 +250,19 @@ struct ContentView: View {
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                                 .frame(width: 55, alignment: .leading)
-                            Slider(value: $rotationDegrees, in: -180...180)
-                            Button("0°") { rotationDegrees = 0 }
-                                .font(.caption.weight(.bold))
+                            Slider(
+                                value: Binding(
+                                    get: { p.rotationDeg },
+                                    set: { val in
+                                        updateCurrentPlacement { $0.rotationDeg = val }
+                                    }
+                                ),
+                                in: -180...180
+                            )
+                            Button("0°") {
+                                updateCurrentPlacement { $0.rotationDeg = 0 }
+                            }
+                            .font(.caption.weight(.bold))
                         }
 
                         HStack {
@@ -190,7 +270,15 @@ struct ContentView: View {
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                                 .frame(width: 55, alignment: .leading)
-                            Slider(value: $overlayOpacity, in: 0.15...1.0)
+                            Slider(
+                                value: Binding(
+                                    get: { p.alpha },
+                                    set: { val in
+                                        updateCurrentPlacement { $0.alpha = val }
+                                    }
+                                ),
+                                in: 0.15...1.0
+                            )
                         }
                     }
                     .padding(12)
@@ -199,7 +287,6 @@ struct ContentView: View {
                     .padding(.horizontal)
                 }
 
-                // Nút Xuất & Chia sẻ PDF
                 Button {
                     exportToPDF()
                 } label: {
@@ -207,41 +294,48 @@ struct ContentView: View {
                         .font(.headline)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
-                        .background(baseImage == nil ? Color.gray : Color.green)
+                        .background(pageImages.isEmpty ? Color.gray : Color.green)
                         .foregroundColor(.white)
                         .cornerRadius(12)
                 }
-                .disabled(baseImage == nil)
+                .disabled(pageImages.isEmpty)
                 .padding(.horizontal)
                 .padding(.bottom, 6)
             }
             .navigationTitle("Ghép Ảnh & Xuất PDF")
             .navigationBarTitleDisplayMode(.inline)
-            .onChange(of: basePickerItem) { newItem in
-                loadPhoto(from: newItem) { img in
-                    baseImage = img
-                }
+            .fileImporter(
+                isPresented: $showDocumentImporter,
+                allowedContentTypes: [.image, .pdf],
+                allowsMultipleSelection: false
+            ) { result in
+                handleImportedDocument(result)
             }
             .onChange(of: overlayPickerItem) { newItem in
                 loadPhoto(from: newItem) { img in
                     rawOverlayImage = img
-                    normPosition = CGPoint(x: 0.65, y: 0.78)
-                    overlayWidthRatio = 0.35
-                    rotationDegrees = 0
+                    dragOffset = .zero
+                    pinchScale = 1.0
+                    if placementsByPage[currentPageIndex] == nil {
+                        placementsByPage[currentPageIndex] = OverlayPlacement()
+                    }
                     updateProcessedOverlay()
                 }
             }
             .sheet(isPresented: $showSignatureSheet) {
                 SignaturePadView { drawnImage in
-                    if baseImage == nil {
-                        baseImage = createBlankA4Image()
+                    if pageImages.isEmpty {
+                        pageImages = [createBlankA4Image()]
+                        currentPageIndex = 0
                     }
                     rawOverlayImage = drawnImage
                     removeWhiteBg = false
                     processedOverlayImage = drawnImage
-                    normPosition = CGPoint(x: 0.65, y: 0.78)
-                    overlayWidthRatio = 0.35
-                    rotationDegrees = 0
+                    dragOffset = .zero
+                    pinchScale = 1.0
+                    if placementsByPage[currentPageIndex] == nil {
+                        placementsByPage[currentPageIndex] = OverlayPlacement()
+                    }
                 }
             }
             .sheet(isPresented: $showShareSheet) {
@@ -260,7 +354,79 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - Xử lý tải ảnh & tách nền trắng
+    private func handleImportedDocument(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer {
+                if accessed {
+                    url.stopAccessingSecurityScopedResource()
+                }
+            }
+
+            let ext = url.pathExtension.lowercased()
+            if ext == "pdf" {
+                let pages = renderPDFPages(from: url)
+                if pages.isEmpty {
+                    alertMessage = "Không thể đọc nội dung tệp PDF này."
+                } else {
+                    pageImages = pages
+                    placementsByPage.removeAll()
+                    currentPageIndex = 0
+                    dragOffset = .zero
+                    pinchScale = 1.0
+                }
+            } else {
+                if let data = try? Data(contentsOf: url), let uiImg = UIImage(data: data) {
+                    pageImages = [normalizeOrientation(uiImg)]
+                    placementsByPage.removeAll()
+                    currentPageIndex = 0
+                    dragOffset = .zero
+                    pinchScale = 1.0
+                } else {
+                    alertMessage = "Không thể đọc tệp ảnh đã chọn."
+                }
+            }
+        case .failure(let error):
+            alertMessage = "Lỗi chọn tệp: \(error.localizedDescription)"
+        }
+    }
+
+    private func renderPDFPages(from url: URL) -> [UIImage] {
+        guard let pdfDoc = PDFDocument(url: url) else { return [] }
+        var pages: [UIImage] = []
+        let targetWidth: CGFloat = 1440
+
+        for idx in 0..<pdfDoc.pageCount {
+            guard let page = pdfDoc.page(at: idx) else { continue }
+            let pageRect = page.bounds(for: .mediaBox)
+            let safeW = max(1, pageRect.width)
+            let safeH = max(1, pageRect.height)
+            let scale = targetWidth / safeW
+            let outSize = CGSize(width: safeW * scale, height: safeH * scale)
+
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1.0
+            format.opaque = true
+
+            let img = UIGraphicsImageRenderer(size: outSize, format: format).image { ctx in
+                UIColor.white.setFill()
+                ctx.fill(CGRect(origin: .zero, size: outSize))
+
+                let cg = ctx.cgContext
+                cg.saveGState()
+                cg.translateBy(x: 0, y: outSize.height)
+                cg.scaleBy(x: scale, y: -scale)
+                cg.translateBy(x: -pageRect.origin.x, y: -pageRect.origin.y)
+                page.draw(with: .mediaBox, to: cg)
+                cg.restoreGState()
+            }
+            pages.append(img)
+        }
+        return pages
+    }
+
     private func loadPhoto(from item: PhotosPickerItem?, completion: @escaping (UIImage) -> Void) {
         guard let item = item else { return }
         Task {
@@ -357,42 +523,43 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - Gộp ảnh độ phân giải gốc & Xuất PDF
     private func exportToPDF() {
-        guard let base = baseImage else { return }
-
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1.0
-        let renderer = UIGraphicsImageRenderer(size: base.size, format: format)
-
-        let mergedImage = renderer.image { ctx in
-            base.draw(in: CGRect(origin: .zero, size: base.size))
-
-            if let overlay = processedOverlayImage ?? rawOverlayImage {
-                let w = base.size.width * overlayWidthRatio
-                let h = w * (overlay.size.height / max(1, overlay.size.width))
-                let centerX = normPosition.x * base.size.width
-                let centerY = normPosition.y * base.size.height
-
-                let cg = ctx.cgContext
-                cg.saveGState()
-                cg.translateBy(x: centerX, y: centerY)
-                cg.rotate(by: CGFloat(rotationDegrees * .pi / 180.0))
-                overlay.draw(
-                    in: CGRect(x: -w / 2, y: -h / 2, width: w, height: h),
-                    blendMode: .normal,
-                    alpha: overlayOpacity
-                )
-                cg.restoreGState()
-            }
-        }
+        guard !pageImages.isEmpty else { return }
 
         let pdfDocument = PDFDocument()
-        guard let pdfPage = PDFPage(image: mergedImage) else {
-            alertMessage = "Không thể khởi tạo trang PDF."
-            return
+        let overlay = processedOverlayImage ?? rawOverlayImage
+
+        for (index, pageImg) in pageImages.enumerated() {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1.0
+            let renderer = UIGraphicsImageRenderer(size: pageImg.size, format: format)
+
+            let mergedImage = renderer.image { ctx in
+                pageImg.draw(in: CGRect(origin: .zero, size: pageImg.size))
+
+                if let ov = overlay, let placement = placementsByPage[index] {
+                    let w = pageImg.size.width * placement.widthRatio
+                    let h = w * (ov.size.height / max(1, ov.size.width))
+                    let centerX = placement.normX * pageImg.size.width
+                    let centerY = placement.normY * pageImg.size.height
+
+                    let cg = ctx.cgContext
+                    cg.saveGState()
+                    cg.translateBy(x: centerX, y: centerY)
+                    cg.rotate(by: CGFloat(placement.rotationDeg * .pi / 180.0))
+                    ov.draw(
+                        in: CGRect(x: -w / 2, y: -h / 2, width: w, height: h),
+                        blendMode: .normal,
+                        alpha: placement.alpha
+                    )
+                    cg.restoreGState()
+                }
+            }
+
+            if let pdfPage = PDFPage(image: mergedImage) {
+                pdfDocument.insert(pdfPage, at: pdfDocument.pageCount)
+            }
         }
-        pdfDocument.insert(pdfPage, at: 0)
 
         guard let pdfData = pdfDocument.dataRepresentation() else {
             alertMessage = "Không thể xuất dữ liệu PDF."
@@ -412,7 +579,6 @@ struct ContentView: View {
     }
 }
 
-// MARK: - Màn hình Ký tay trực tiếp
 struct SignaturePadView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var lines: [[CGPoint]] = []
@@ -538,7 +704,6 @@ struct SignaturePadView: View {
     }
 }
 
-// MARK: - Bảng Chia sẻ / Lưu vào Tệp của iOS
 struct ActivityView: UIViewControllerRepresentable {
     let activityItems: [Any]
 
